@@ -1,0 +1,50 @@
+[
+{
+"error": null,
+"finished_at": "2026-12-12T17:02:25Z",
+"ok": 1,
+"platform": "Bugcrowd",
+"programs": 295,
+"started_at": "2026-12-12T17:02:03Z"
+},
+{
+"error": null,
+"finished_at": "2026-12-12T17:03:30Z",
+"ok": 1,
+"platform": "HackenProof",
+"programs": 333,
+"started_at": "2026-12-12T17:02:36Z"
+},
+{
+"error": "hackerone graphql: [{\"message\": \"Timeout on StructuredScope.asset_type\", \"locations\": [{\"line\": 10, \"column\": 102}], \"path\": [\"teams\", \"edges\", 34, \"node\", \"structured_scopes\", \"edges\", 41, \"node\", \"asset_type\"]}, {\"message\": \"Timeout on StructuredScope.asset_identifier\", \"locations\": [{\"line\": 10, \"column\": 113}], \"p",
+"finished_at": "2026-12-12T17:02:03Z",
+"ok": 0,
+"platform": "HackerOne",
+"programs": 0,
+"started_at": "2026-12-12T17:01:46Z"
+},
+{
+"error": null,
+"finished_at": "2026-12-12T17:02:26Z",
+"ok": 1,
+"platform": "Intigriti",
+"programs": 197,
+"started_at": "2026-12-12T17:02:25Z"
+},
+{
+"error": "sherlock: bounty list not found in RSC payload",
+"finished_at": "2026-12-12T17:03:32Z",
+"ok": 0,
+"platform": "Sherlock",
+"programs": 0,
+"started_at": "2026-12-12T17:03:30Z"
+},
+{
+"error": null,
+"finished_at": "2026-12-12T17:02:36Z",
+"ok": 1,
+"platform": "YesWeHack",
+"programs": 48,
+"started_at": "2026-12-12T17:02:26Z"
+}
+]
