@@ -1,0 +1,50 @@
+[
+{
+"error": null,
+"finished_at": "2026-12-19T08:14:52Z",
+"ok": 1,
+"platform": "Bugcrowd",
+"programs": 296,
+"started_at": "2026-12-19T08:14:29Z"
+},
+{
+"error": null,
+"finished_at": "2026-12-19T08:15:49Z",
+"ok": 1,
+"platform": "HackenProof",
+"programs": 334,
+"started_at": "2026-12-19T08:14:57Z"
+},
+{
+"error": null,
+"finished_at": "2026-12-19T08:14:29Z",
+"ok": 1,
+"platform": "HackerOne",
+"programs": 593,
+"started_at": "2026-12-19T08:09:27Z"
+},
+{
+"error": null,
+"finished_at": "2026-12-19T08:14:54Z",
+"ok": 1,
+"platform": "Intigriti",
+"programs": 202,
+"started_at": "2026-12-19T08:14:52Z"
+},
+{
+"error": "sherlock: bounty list not found in RSC payload",
+"finished_at": "2026-12-19T08:15:52Z",
+"ok": 0,
+"platform": "Sherlock",
+"programs": 0,
+"started_at": "2026-12-19T08:15:49Z"
+},
+{
+"error": null,
+"finished_at": "2026-12-19T08:14:57Z",
+"ok": 1,
+"platform": "YesWeHack",
+"programs": 49,
+"started_at": "2026-12-19T08:14:54Z"
+}
+]
