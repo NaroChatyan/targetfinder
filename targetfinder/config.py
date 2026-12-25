@@ -2,7 +2,7 @@
 import os, platform, datetime as dt
 
 PROJECT = "TargetFinder"
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 REPO_URL = os.environ.get("TARGETFINDER_REPO_URL", "https://github.com/NaroChatyan/targetfinder")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
