@@ -1,6 +1,7 @@
 """Dependency-free MCP server (stdio, JSON-RPC 2.0, newline-delimited) over the local database. Tools are listed in docs/API.md."""
 import sys, json, traceback, datetime as dt
 from . import db, config, queries, activity, model
+from .queries import CHANGE_TYPES, COMPETITION, SCORE_LABELS, TIERS
 
 PROTOCOL = "2024-11-05"
 GUIDE = {
@@ -16,39 +17,118 @@ GUIDE = {
     "scores": "score.value/label (top/strong/promising/normal) and competition.level are heuristics derived from public counts; always confirm scope on the program page.",
 }
 
-def _tool(name, desc, props, required=None):
-    return {"name": name, "description": desc, "inputSchema": {"type": "object", "properties": props, "required": required or [], "additionalProperties": False}}
+def _tool(name, title, desc, props=None, required=None, read_only=True):
+    return {"name": name, "title": title, "description": desc, "inputSchema": {"type": "object", "properties": props or {}, "required": required or [], "additionalProperties": False},
+            "annotations": {"readOnlyHint": read_only, "destructiveHint": False, "idempotentHint": read_only, "openWorldHint": False}}
 
-S = lambda d="": {"type": "string", "description": d}
-I = lambda d="": {"type": "integer", "description": d}
-B = lambda d="": {"type": "boolean", "description": d}
-A = lambda d="": {"type": "array", "items": {"type": "string"}, "description": d}
+def _p(kind, desc, enum=None):
+    return {"type": kind, "description": desc, **({"enum": list(enum)} if enum else {})}
+
+S = lambda d, enum=None: _p("string", d, enum)
+I = lambda d: _p("integer", d)
+B = lambda d: _p("boolean", d)
+A = lambda d: {"type": "array", "items": {"type": "string"}, "description": d}
+
+# parameters several tools share
+PROGRAM = S("Program id such as hackerone:gitlab, or a handle or name if only one program matches")
+PLATFORMS = A("Only these platforms, e.g. HackerOne, Bugcrowd. Case-insensitive")
+TAGS = A("Match any of these lowercase scope tags, e.g. api, mobile, wildcard. list_filters has them all")
+FREE = B("Leave out programs that charge a fee or deposit per report. Default false")
+SINCE = S("Only what was recorded at or after this UTC time, e.g. 2026-12-01T00:00:00Z")
+PAGE = I("Page number, from 1")
+AFTER = I("Return rows with a higher id than this, oldest first. Start at 0, then pass page.next_after_id. Overrides page")
+OUT_OF_SCOPE = B("Also return out-of-scope targets. Default false")
+INELIGIBLE = B("Also return targets that pay no bounty. Default false")
+COMPACT = B("Short rows. Default true; false returns every field")
+MIN_SCORE = I("Minimum target score, 0-100")
 
 TOOLS = [
-    _tool("guide", "How to choose among these tools; id format; filter vocabulary.", {}),
-    _tool("status", "Database counts, last sync, collectors and their last successful run.", {}),
-    _tool("find_programs", "Program discovery with combined filters.", {"search": S("name/handle/platform/target substring"), "platforms": A(), "tags": A(), "free_submission_only": B(), "competition": A("low|medium|high|unknown"),
-                                                                   "min_bounty": {"type": "number"}, "wildcard_only": B(), "kind": {"type": "string", "enum": ["bounty", "vdp", "contest"]}, "recent_scope_days": I("only programs with scope changes in the last N days"),
-                                                                   "sort": {"type": "string", "enum": ["name", "updated", "added", "bounty", "targets"]}, "limit": I("default 50"), "full": B("include payouts/activity blocks (default false)")}),
-    _tool("get_program", "One program by id, handle or unambiguous name (full object).", {"program_id": S()}, ["program_id"]),
-    _tool("program_brief", "One-screen summary: rewards, fee, competition, scope counts, recent activity, payouts, sample eligible targets.", {"program_id": S()}, ["program_id"]),
-    _tool("list_targets", "Targets of one program with scores.", {"program_id": S(), "eligibility": {"type": "string", "enum": ["all", "eligible", "ineligible"]}, "type": S("domain|api|source code|smart contract|mobile|..."), "search": S(),
-                                                            "min_score": I(), "label": {"type": "string", "enum": ["top", "strong", "promising", "normal"]}, "competition": S(), "limit": I("max 500"), "offset": I(), "compact": B("default true")}, ["program_id"]),
-    _tool("search_targets", "Search targets across all programs.", {"q": S(), "match_mode": {"type": "string", "enum": ["contains", "exact", "suffix", "wildcard"]}, "platforms": A(), "tags": A(), "include_out_of_scope": B(), "include_ineligible": B(), "page": I(), "page_size": I("max 500")}),
-    _tool("find_program_by_target", "Which program(s) list a domain / URL / repo / wildcard.", {"target": S(), "platforms": A()}, ["target"]),
-    _tool("recent_target_changes", "Target changes (page mode or after_id cursor).", {"type": {"type": "string", "enum": ["added", "readded", "updated", "removed"]}, "platforms": A(), "tags": A(), "search": S(), "include_removed": B(), "include_ineligible": B(),
-                                                                                "include_out_of_scope": B(), "min_score": I(), "competition": S(), "free_submission_only": B(), "since": S("ISO timestamp"), "program_id": S(), "page": I(), "page_size": I("max 100"), "after_id": I(), "compact": B("default true")}),
-    _tool("recent_repo_pushes", "Source-repository pushes (page mode or after_id cursor). Compare links, no code.", {"search": S(), "platforms": A(), "tags": A(), "free_submission_only": B(), "kinds": A("code|docs|deps|ci|tests|mixed|unknown"), "include_targets": B("default false"),
-                                                                                                      "since": S(), "program_id": S(), "page": I(), "page_size": I("max 100"), "after_id": I()}),
-    _tool("leads", "Programs in one lead tier.", {"tier": {"type": "string", "enum": ["top", "hot", "solid", "possible"]}, "platforms": A(), "tags": A(), "search": S(), "free_submission_only": B(), "page": I(), "page_size": I()}, ["tier"]),
-    _tool("rankings", "One ranked page of a view.", {"view": {"type": "string", "enum": list(activity.VIEWS)}, "period": S("24h|7d|30d|90d|all (per view)"), "sort": S(), "direction": {"type": "string", "enum": ["asc", "desc"]}, "limit": I("1-100"),
-                                                 "platforms": A(), "tags": A(), "kinds": A(), "labels": A(), "cursor": S()}, ["view"]),
-    _tool("program_payouts", "Payout facts, windows, signals and labels for one program.", {"program_id": S()}, ["program_id"]),
-    _tool("program_history", "Event history (program/scope/rewards/fees/status/repositories) for one program, or all programs when program_id is omitted.", {"program_id": S(), "category": S(), "since": S(), "limit": I(), "cursor": S()}),
-    _tool("watchlist_new_targets", "New in-scope targets for a list of programs since a timestamp.", {"program_ids": A(), "since": S("ISO timestamp; default 7 days ago")}, ["program_ids"]),
-    _tool("export_targets", "Bounded export (max 500 rows) of current targets.", {"program_ids": A(), "platforms": A(), "tags": A(), "tiers": A(), "include_out_of_scope": B(), "include_ineligible": B(), "limit": I()}),
-    _tool("list_filters", "Observed filter values (platforms, tags, target types) and the fixed vocabularies.", {}),
-    _tool("run_sweep", "Run the standing sweep report and return the markdown.", {"since": S("ISO timestamp; default last sweep"), "write": B("write SWEEP_<date>.md to the sweep directory (default false)")}),
+    _tool("guide", "How to use TargetFinder",
+          "Explain which TargetFinder tool fits which question, plus the program id format, filter words and how polling works. Call it once if you don't know this server; skip it if you already know which tool you need. "
+          "Returns fixed help text. For the filter values in the current data use list_filters, and for data freshness use status."),
+    _tool("status", "Data freshness and collector health",
+          "Show how fresh the local data is: row counts, the last sync, and each platform's last successful collection and latest error. Check it before trusting \"nothing new\" or when results look old. "
+          "A platform is stale after 6 hours without a successful run; its older data is still served. This only reports: new data comes from running `targetfinder sync` outside MCP. For what changed, use recent_target_changes."),
+    _tool("find_programs", "Find programs by criteria",
+          "Find active bug bounty programs that match your own criteria, such as platform, reward, fee, competition or recent scope changes. Use leads for a ready-made ranking, find_program_by_target if you start from a domain or repo, and get_program if you know the program. "
+          "All filters must match. Returns short program records and `total`; there is no paging, so raise limit or narrow the filters when total is larger. Paused programs are left out.",
+          {"search": S("Text in the program name, handle, platform or any of its targets"), "platforms": PLATFORMS, "tags": TAGS, "free_submission_only": FREE, "competition": A("Any of low, medium, high, unknown. A heuristic from public counts"),
+           "min_bounty": _p("number", "Lowest acceptable maximum bounty, in the program's own currency (not converted)"), "wildcard_only": B("Only programs with a wildcard target. Default false"),
+           "kind": S("bounty pays, vdp does not, contest is time-limited", ["bounty", "vdp", "contest"]), "recent_scope_days": I("Only programs whose scope changed in the last N days"),
+           "sort": S("Default updated. All are highest or newest first, except name", ["name", "updated", "added", "bounty", "targets"]), "limit": I("Most programs to return. Default 50"), "full": B("Add payouts and activity to each program. Default false; much longer")}),
+    _tool("get_program", "Full program record",
+          "Get everything stored about one program: rewards, fee, competition, scope counts, activity and payouts. Use it when you need every field; program_brief is shorter and adds sample targets, and list_targets returns the scope itself. "
+          "Also finds paused and delisted programs, so check `status`. If the name is unknown or ambiguous you get an error with up to 5 candidate ids to retry with.",
+          {"program_id": PROGRAM}, ["program_id"]),
+    _tool("program_brief", "One-screen program summary",
+          "Summarize one program to help decide whether to hunt on it: rewards, fee, competition, recent activity, payouts and up to 10 bounty-eligible targets. Start here for \"is this worth my time?\". Use get_program for every field and list_targets for the whole scope. "
+          "`eligible_total` says how many eligible targets exist beyond the sample. An unknown or ambiguous name returns an error with candidate ids.",
+          {"program_id": PROGRAM}, ["program_id"]),
+    _tool("list_targets", "Scope of one program",
+          "List the current scope of one program, with a score for each eligible target. Use search_targets to look across programs, and recent_target_changes for what was added or removed. "
+          "Out-of-scope entries are included by default, so check `in_scope` or set eligibility to eligible before suggesting anything to test. In-scope rows come first, newest first. Page with offset while page.has_more is true.",
+          {"program_id": PROGRAM, "eligibility": S("eligible = in scope and paid; ineligible = the rest. Default all", ["all", "eligible", "ineligible"]), "type": S("One exact target type, e.g. domain, api, source code. page.target_types lists those present"),
+           "search": S("Text in the target identifier or name"), "min_score": MIN_SCORE, "label": S("Score band: top 85+, strong 70+, promising 50+, normal below", SCORE_LABELS), "competition": S("Competition level of the target", COMPETITION),
+           "limit": I("Rows to return. Default 100, max 500"), "offset": I("Rows to skip. Default 0"), "compact": COMPACT}, ["program_id"]),
+    _tool("search_targets", "Search targets everywhere",
+          "Search current targets across all programs by text, platform or tag, e.g. every GraphQL API in scope. To learn who owns one specific asset use find_program_by_target; for a single program's scope use list_targets. "
+          "Returns only in-scope, bounty-eligible targets unless you ask for more, newest first, each with its program. Without q it returns everything the other filters allow.",
+          {"q": S("Text to look for, e.g. graphql or example.com"), "match_mode": S("contains (default); exact; suffix for a domain and its subdomains; wildcard to use * in q", ["contains", "exact", "suffix", "wildcard"]), "platforms": PLATFORMS, "tags": TAGS,
+           "include_out_of_scope": OUT_OF_SCOPE, "include_ineligible": INELIGIBLE, "page": PAGE, "page_size": I("Rows per page. Default 50, max 500")}),
+    _tool("find_program_by_target", "Who lists this asset?",
+          "Find which programs list a given domain, URL, repository or contract. Use it when you start from an asset; use search_targets to browse by keyword. "
+          "Tries an exact match, then subdomains, then any text match, and returns the first that hits (up to 50 rows) with `match_mode` saying which. Out-of-scope entries are included, so check `in_scope`. "
+          "Parent wildcards are not checked: if api.example.com finds nothing, try example.com. No match is not proof that an asset is out of scope.",
+          {"target": S("The asset, e.g. api.example.com or https://github.com/org/repo. A leading *. is ignored"), "platforms": PLATFORMS}, ["target"]),
+    _tool("recent_target_changes", "Recent scope changes",
+          "List targets that were added, re-added, updated or removed, across all programs or in one. Use it for \"what's new in scope?\". Use watchlist_new_targets to check several programs at once, recent_repo_pushes for code changes, and program_history for reward, fee and status changes. "
+          "Newest first by page, or pass after_id to poll without missing or repeating rows. Removals, out-of-scope and unpaid targets are left out by default. min_score and competition apply after paging, so a page can come back short.",
+          {"type": S("One kind of change. Default: added, readded and updated", CHANGE_TYPES), "platforms": PLATFORMS, "tags": TAGS, "search": S("Text in the target or program name"), "include_removed": B("Add removals when type is not set. Default false"),
+           "include_ineligible": INELIGIBLE, "include_out_of_scope": OUT_OF_SCOPE, "min_score": MIN_SCORE, "competition": S("Competition level of the target", COMPETITION), "free_submission_only": FREE, "since": SINCE, "program_id": S("Exact program id, e.g. hackerone:gitlab. Names are not resolved here"),
+           "page": PAGE, "page_size": I("Rows per page. Default 50, max 100"), "after_id": AFTER, "compact": COMPACT}),
+    _tool("recent_repo_pushes", "Recent pushes to in-scope repos",
+          "List pushes to the default branch of in-scope source repositories, each with a compare link and the programs that list the repo. Use it to find fresh code to review; use recent_target_changes for scope changes. "
+          "Returns links and changed file names, not code. Pushes are noticed at sync time, so several commits can appear as one push. Newest first by page, or pass after_id to poll.",
+          {"search": S("Text in the repo, branch, program or target name"), "platforms": PLATFORMS, "tags": TAGS, "free_submission_only": FREE, "kinds": A("Any of code, docs, deps, ci, tests, mixed, unknown. code and mixed are the ones worth reviewing"),
+           "include_targets": B("Add the matching scope entries to each push. Default false"), "since": SINCE, "program_id": S("Exact program id, e.g. hackerone:gitlab. Names are not resolved here"), "page": PAGE, "page_size": I("Rows per page. Default 50, max 100"), "after_id": AFTER}),
+    _tool("leads", "Programs worth hunting now",
+          "Rank active programs worth hunting now by freshness, competition and reward, one tier at a time. Use it for \"where should I start?\". Use find_programs to filter by your own criteria and rankings to compare one measure, such as payouts. "
+          "Start with top, then hot and solid; top can be empty. Best score first, with the reasons in `lead`. Scores are a heuristic from public data, not a chance of finding a bug.",
+          {"tier": S("top: score 78+ and at most 30 days old; hot: 70+; solid: 40+; possible: 20+", TIERS), "platforms": PLATFORMS, "tags": TAGS, "search": S("Text in the program name, handle or platform"), "free_submission_only": FREE,
+           "page": PAGE, "page_size": I("Programs per page. Default 25, max 100")}, ["tier"]),
+    _tool("rankings", "Rank programs by one measure",
+          "Rank programs by one measured activity, such as scope growth, reward changes, payouts or response time. Use it for \"who paid most this month?\" or \"who replies fastest?\"; use leads for an overall recommendation and program_payouts for one program. "
+          "Only programs with data for that view appear, and few platforms publish payouts or response times. An unsupported period or sort returns an error listing the valid ones. Page with cursor.",
+          {"view": S("scope, rewards, updates and status rank changes; payouts and response rank platform-published figures; all counts every event", activity.VIEWS),
+           "period": S("response: 90d. payouts: 24h (default), 7d, 30d, 90d, all. Others: 7d (default), 30d, 90d"),
+           "sort": S("Optional; " + "; ".join(f"{k}: {', '.join(v['sorts'])}" for k, v in activity.VIEWS.items())), "direction": S("Default desc. Ignored by status and by first_response, which is always fastest first", ["asc", "desc"]),
+           "limit": I("Programs per page. Default 25, max 100"), "platforms": PLATFORMS, "tags": TAGS, "kinds": A("Any of bounty, vdp, contest"), "labels": A("Any of " + ", ".join(activity.LABELS)), "cursor": S("page.next_cursor from the previous call")}, ["view"]),
+    _tool("program_payouts", "Payouts of one program",
+          "Show what one program has paid and how fast it responds: totals, amounts per period from 24h to all time, report counts and the payout history. Use it to judge whether a program really pays; use rankings with view payouts to compare programs. "
+          "The figures come from the platform, and many programs publish none. A missing value means unknown, not zero. Unknown or ambiguous names return an error with candidate ids.",
+          {"program_id": PROGRAM}, ["program_id"]),
+    _tool("program_history", "Event timeline",
+          "Show the timeline of a program: rewards, fees, status, scope and repository pushes, newest first with before and after values. Leave out program_id for all programs. "
+          "Scope events only carry counts, so use recent_target_changes to see which targets changed. Nothing before `tracking_since` is known. "
+          "Page with cursor. To poll for new pushes, recent_repo_pushes is the better fit.",
+          {"program_id": PROGRAM, "category": S("One kind of event. program covers new, delisted, returned and edited programs", ["program", "scope", "rewards", "fees", "status", "repositories"]), "since": SINCE, "limit": I("Events to return. Default 50, max 200"),
+           "cursor": S("page.next_cursor from the previous call")}),
+    _tool("watchlist_new_targets", "New targets for chosen programs",
+          "Check a list of programs for new in-scope targets since a given time. Use it for a regular check on programs you follow; use recent_target_changes for one program or for all of them. "
+          "Returns one entry per program with a count, `has_new` and its latest changes, up to 100 and including updates. Unpaid targets count too. It uses only the ids you pass, not the watchlist saved with `targetfinder watch`. An unknown name gives an error for that entry only.",
+          {"program_ids": A("Program ids, e.g. hackerone:gitlab, or names that match one program"), "since": S("UTC time, e.g. 2026-12-01T00:00:00Z. Default 7 days ago")}, ["program_ids"]),
+    _tool("export_targets", "Export targets in bulk",
+          "Export current targets from several programs as flat rows, ready for a file or another tool. Use list_targets to read one program's scope with scores, and search_targets to find targets by text. "
+          "Capped at 500 rows with no paging: when page.has_more is true, export fewer programs at a time. Returns rows and saves no file. Only in-scope, bounty-eligible targets are included unless you ask for more.",
+          {"program_ids": A("Exact program ids. When set, platforms, tags and tiers are ignored"), "platforms": PLATFORMS, "tags": TAGS, "tiers": A("Only programs in these lead tiers: top, hot, solid, possible"),
+           "include_out_of_scope": OUT_OF_SCOPE, "include_ineligible": INELIGIBLE, "limit": I("Rows to return. Default and max 500")}),
+    _tool("list_filters", "Available filter values",
+          "List the filter values other tools accept: platforms, tags, languages, target types, lead tiers, score labels and ranking views. Use it before filtering by tag or type, or when a filter unexpectedly returns nothing. "
+          "Platforms, tags, languages and types come from the current data; the rest are fixed. For help choosing a tool use guide."),
+    _tool("run_sweep", "Build the sweep report",
+          "Build the full sweep report as markdown: new programs, fee changes, scope changes, code pushes, your watchlist and rankings. Use it for a complete catch-up; for a single question recent_target_changes or leads is quicker and far shorter. "
+          "It reads stored data and fetches nothing new. By default nothing is saved. With write=true it adds the report to today's file, saves the raw JSON and makes this the starting point of the next sweep.",
+          {"since": S("Start of the window, UTC, e.g. 2026-12-01T00:00:00Z. Default: the last saved sweep, or 28 hours ago"), "write": B("Save the report and move the default start of the next sweep. Default false")}, read_only=False),
 ]
 
 def _compact_program(p):
