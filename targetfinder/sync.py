@@ -9,8 +9,8 @@ MATERIAL_TARGET_FIELDS = ("in_scope", "eligible_for_bounty", "target_type", "wil
 
 def load_existing(con, platform):
     out = {}
-    for r in con.execute("SELECT id, detail_marker, detail_fetched_at, fee_amount, fee_unit, fee_kind, fee_source, (SELECT COUNT(*) FROM targets t WHERE t.program_id=p.id AND t.is_active=1) AS nt FROM programs p WHERE platform=?", (platform,)):
-        out[r["id"]] = {"detail_marker": r["detail_marker"], "detail_fetched_at": r["detail_fetched_at"], "has_targets": (r["nt"] or 0) > 0,
+    for r in con.execute("SELECT id, name, detail_marker, detail_fetched_at, fee_amount, fee_unit, fee_kind, fee_source, (SELECT COUNT(*) FROM targets t WHERE t.program_id=p.id AND t.is_active=1) AS nt FROM programs p WHERE platform=?", (platform,)):
+        out[r["id"]] = {"name": r["name"], "detail_marker": r["detail_marker"], "detail_fetched_at": r["detail_fetched_at"], "has_targets": (r["nt"] or 0) > 0,
                         "fee": ({"amount": r["fee_amount"], "unit": r["fee_unit"], "kind": r["fee_kind"], "source": r["fee_source"]} if r["fee_source"] else None)}
     return out
 
@@ -246,11 +246,22 @@ def record_payout_facts(con, pid, facts, now):
         con.execute("INSERT INTO payout_observations(program_id, metric, amount, currency, unit, source_label, source_field, source_url, period, basis, observed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                     (pid, f["metric"], f.get("amount"), f.get("currency"), f.get("unit"), f.get("source_label"), f.get("source_field"), f.get("source_url"), f.get("period"), f.get("basis"), now))
 
+def rename_program(con, old_id, new_id):
+    """Move a program and its history to a new id. Clearing detail_fetched_at makes the next scope a baseline, so nothing shows up as changed."""
+    if con.execute("SELECT 1 FROM programs WHERE id=?", (new_id,)).fetchone():
+        return False
+    con.execute("UPDATE programs SET id=?, handle=?, detail_fetched_at=NULL WHERE id=?", (new_id, new_id.split(":", 1)[1], old_id))
+    for table in ("targets", "target_changes", "program_events", "payout_observations", "watchlist"):
+        con.execute(f"UPDATE {table} SET program_id=? WHERE program_id=?", (new_id, old_id))
+    return True
+
 def apply_platform(con, platform, res, log, source=None):
     now = config.iso()
     source = source or platform
     first_listing = not db.kv_get(con, f"platform_synced:{platform}")   # the first live listing of a platform is a baseline: programs are "known", not "new"
     seen = set(); stats = {"programs": 0, "events": 0, "added": 0, "removed": 0, "updated": 0, "readded": 0, "scoped": 0}
+    for old_id, new_id in (res.get("renames") or {}).items():
+        if rename_program(con, old_id, new_id): log(f"{platform}: {old_id} is now {new_id}")
     for p in res.get("programs") or []:
         seen.add(p["id"])
         try:
@@ -279,12 +290,18 @@ def apply_platform(con, platform, res, log, source=None):
 
 def run(platforms=None, log=print, repo_poll=True, con=None, on_platform=None):
     """Collect every registered platform. `on_platform(name, stats)` is called after each one (stats carries 'error' on failure)."""
+    reg = load_all()
+    if platforms:
+        by_key = {name.lower(): name for name in reg}
+        unknown = [p for p in platforms if p.strip().lower() not in by_key]
+        if unknown: raise ValueError(f"unknown platform: {', '.join(unknown)} (choose from {', '.join(reg)})")
+        platforms = {by_key[p.strip().lower()] for p in platforms}
     config.ensure_dirs()
     own = con is None
     con = con or db.connect()
     started = config.iso()
     cur = con.execute("INSERT INTO sync_runs(started_at, kind, status) VALUES(?,?,?)", (started, "sync", "running")); run_id = cur.lastrowid; con.commit()
-    reg = load_all(); allstats = {}; lines = []
+    allstats = {}; lines = []
     from .collectors import btd; btd.clear()   # scope mirror is re-downloaded once per run
     if db.kv_get(con, "tracking_since") is None:
         db.kv_set(con, "tracking_since", started); con.commit()   # change history is meaningful from this instance's first sync on
@@ -297,6 +314,8 @@ def run(platforms=None, log=print, repo_poll=True, con=None, on_platform=None):
         try:
             existing = load_existing(con, name)
             res = fn(existing, L)
+            if not res.get("programs"):   # changed page or a block, never a real answer
+                raise RuntimeError("the collector returned no programs")
             st = apply_platform(con, name, res, L)
             st["seconds"] = round(time.time() - t0, 1)
             allstats[name] = st
@@ -322,7 +341,9 @@ def run(platforms=None, log=print, repo_poll=True, con=None, on_platform=None):
         allstats["notify"] = notify.run(con, L)
     except Exception as ex:
         allstats["notify"] = {"error": str(ex)[:200]}; L(f"notify FAILED: {ex}")
-    con.execute("UPDATE sync_runs SET finished_at=?, status=?, stats=?, log=? WHERE id=?", (config.iso(), "ok", db.j(allstats), "\n".join(lines)[-200000:], run_id))
+    failed = sum("error" in s for s in allstats.values())
+    status = "ok" if not failed else ("partial" if any("error" not in allstats[n] for n in reg if n in allstats) else "failed")
+    con.execute("UPDATE sync_runs SET finished_at=?, status=?, stats=?, log=? WHERE id=?", (config.iso(), status, db.j(allstats), "\n".join(lines)[-200000:], run_id))
     db.kv_set(con, "last_sync_at", config.iso())
     con.commit()
     if own:

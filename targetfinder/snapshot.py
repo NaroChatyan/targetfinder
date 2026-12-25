@@ -34,7 +34,7 @@ def export_snapshot(con, out_dir, exclude_platforms=None):
     files["repo_changes_90d.json"] = _rows(con, f"""SELECT rc.id, r.url AS repo_url, rc.event_type, rc.source, rc.ref_name, rc.before_sha, rc.after_sha, rc.observed_at, rc.commit_count, rc.comparison, rc.files, rc.push_kind
                                                  FROM repo_changes rc JOIN repos r ON r.id=rc.repo_id WHERE rc.observed_at>=? AND EXISTS (SELECT 1 FROM targets t JOIN programs p ON p.id=t.program_id WHERE t.repo_url=r.url AND {pf}) ORDER BY rc.id""", [since] + excl)
     files["payouts_90d.json"] = _rows(con, f"SELECT o.program_id, o.metric, o.amount, o.currency, o.unit, o.source_label, o.source_field, o.source_url, o.period, o.basis, o.observed_at FROM payout_observations o JOIN programs p ON p.id=o.program_id WHERE o.observed_at>=? AND {pf} ORDER BY o.id", [since] + excl)
-    files["collector_runs.json"] = _rows(con, """SELECT platform, started_at, finished_at, ok, programs, error FROM collector_runs WHERE id IN (SELECT MAX(id) FROM collector_runs GROUP BY platform) ORDER BY platform""")
+    files["collector_runs.json"] = _rows(con, """SELECT platform, started_at, finished_at, ok, programs, error FROM collector_runs WHERE id IN (SELECT MAX(id) FROM collector_runs GROUP BY platform UNION SELECT MAX(id) FROM collector_runs WHERE ok=1 GROUP BY platform) ORDER BY id""")   # latest run + latest success
     marks = ",".join("?" * len(KV_KEYS))
     kv = {r["k"]: db.uj(r["v"]) for r in con.execute(f"SELECT k, v FROM kv WHERE k LIKE 'platform_synced:%' OR k IN ({marks})", KV_KEYS)}
     files["meta.json"] = {"exported_at": config.iso(), "version": config.VERSION, "window_days": WINDOW_DAYS, "kv": kv, "excluded_platforms": excl,

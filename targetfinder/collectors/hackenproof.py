@@ -52,9 +52,11 @@ def _money(s):
 
 # ---- parsers (pure) -----------------------------------------------------------------------------
 def listing_page(html):
-    """(programs_raw, next_page) from one listing page."""
+    """(programs_raw, next_page) from one listing page. A page without the payload is an error, not the end of the list."""
     root = nuxt_data(html)
-    d = (root or {}).get("data", {}).get("programs-api-bounty") or {}
+    d = ((root or {}).get("data") or {}).get("programs-api-bounty")
+    if not isinstance(d, dict):
+        raise RuntimeError("hackenproof: program list not found in the page")
     return d.get("programs") or [], d.get("next_page")
 
 def parse_listing(html):

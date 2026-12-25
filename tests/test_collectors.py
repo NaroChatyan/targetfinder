@@ -129,15 +129,24 @@ class Sherlock(unittest.TestCase):
     def test_parse_listing_deposit_is_fee(self):
         ps = sherlock.parse_listing(load("sherlock", "bug_bounties.html"))
         self.assertEqual(len(ps), 3)
-        p = by_id(ps, "sherlock:56")
+        p = by_id(ps, "sherlock:bounty-45")
         self.assertEqual((p["name"], p["bounty_max"], p["fee"]["amount"], p["fee"]["kind"], p["fee"]["unit"]), ("Usual Labs", 16000000.0, 250.0, "deposit", "USDC"))
+        self.assertEqual(p["link"], "https://app.sherlock.xyz/bug-bounties/45")
         self.assertIsNone(p["targets"])
 
     def test_parse_scope(self):
-        ts = sherlock.parse_scope(load("sherlock", "bounty_detail.html"), "300")
-        self.assertEqual(len(ts), 5)
-        t = by_ident(ts, "https://github.com/aave-dao/aave-address-book/")
-        self.assertEqual((t["hint_type"], t["in_scope"], t["source_url"]), ("smart contract", True, "https://audits.sherlock.xyz/bug-bounties/300"))
+        ts = sherlock.parse_scope(load("sherlock", "bounty_detail.html"), 32)
+        repo = by_ident(ts, "https://github.com/PufferFinance/puffer-contracts")
+        self.assertEqual((repo["in_scope"], repo["metadata"]["files_in_scope"], repo["source_url"]), (True, 3, "https://app.sherlock.xyz/bug-bounties/32"))
+        self.assertEqual(by_ident(ts, "https://basescan.org/address/0x091f3f5D958A388250e04A0212d59f786a04ab20")["metadata"], {"network": "BASE"})
+        self.assertEqual(by_ident(ts, "https://app.puffer.fi/")["display_name"], "Puffer App")
+
+    def test_contract_on_a_network_without_known_explorer(self):
+        self.assertEqual(sherlock._contract_identifier("IOTA", "0x3"), "iota:0x3")
+
+    def test_page_without_payload_raises(self):
+        for parse in (sherlock.parse_listing, lambda h: sherlock.parse_scope(h, 1)):
+            with self.assertRaises(RuntimeError): parse("<html></html>")
 
 
 class Immunefi(unittest.TestCase):

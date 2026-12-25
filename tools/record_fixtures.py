@@ -123,19 +123,18 @@ def rec_hackenproof():
         if isinstance(det.get(key), list): det[key] = det[key][:6]
     save("hackenproof", "program_detail.html", nuxt_html({"data": {f"programs-{slug}": det}}), raw=True)
 
-def rec_sherlock():
+def rec_sherlock(fetch=http.get_text):
     from targetfinder.collectors import sherlock
-    b = rsc.blob(http.get_text(sherlock.LIST))
-    items = sherlock._find_bounties(b)[:N]
-    save("sherlock", "bug_bounties.html", rsc_html(items, "bounties"), raw=True)
-    det = {"scope": []}
-    for e in sherlock._find_bounties(b)[:8]:   # prefer a bounty whose detail page lists scope items
-        bid = e.get("id") or e.get("slug")
-        det = sherlock._detail(str(bid), print) or {"scope": []}
-        if det["scope"]:
+    items = rsc.extract_array(rsc.blob(fetch(sherlock.LIST)), "programs")
+    save("sherlock", "bug_bounties.html", rsc_html(items[:N], "programs"), raw=True)
+    for e in items:   # a program whose scope has contracts, repositories and URLs
+        scope = rsc.extract_object(rsc.blob(fetch(sherlock.DETAIL.format(number=e["number"]))), "scope") or {}
+        if all(scope.get(k) for k in ("contracts", "repos", "urls")):
             break
-    print(f"sherlock detail sample: {bid} ({len(det['scope'])} scope items)")
-    save("sherlock", "bounty_detail.html", rsc_html(det["scope"][:6], "scope"), raw=True)
+    scope = {k: v[:2] for k, v in scope.items()}
+    for r in scope.get("repos") or []: r["files"] = r["files"][:3]
+    print(f"sherlock detail sample: {e['number']}")
+    save("sherlock", "bounty_detail.html", rsc_html(scope, "scope"), raw=True)
 
 def rec_immunefi(listing_path=None, scope_path=None):
     """Immunefi is disabled by default (terms); record from previously saved pages when paths are given."""

@@ -206,14 +206,13 @@ def _resolve_or_exit(con, text):
     return row
 
 def print_sync_stats(st):
-    """Per-platform table from sync.run's stats. Returns the number of failed collectors."""
-    rows = []; failed = 0; total = 0
+    """Per-platform table from sync.run's stats."""
+    rows = []
     for name, s in st.items():
         if name in ("repos", "notify") or not isinstance(s, dict):
             continue
-        total += 1
         if "error" in s:
-            failed += 1; rows.append([paint("✗", "red"), name, "-", "-", "-", "-", "-", s["error"][:80]])
+            rows.append([paint("✗", "red"), name, "-", "-", "-", "-", "-", s["error"][:80]])
         else:
             rows.append([paint("✓", "green"), name, num(s.get("programs")), num(s.get("added")), num(s.get("readded")), num(s.get("updated")), num(s.get("removed")), dur(s.get("seconds"))])
     if rows:
@@ -224,16 +223,24 @@ def print_sync_stats(st):
     n = st.get("notify")
     if isinstance(n, dict) and n.get("configured"):
         print(f"alerts: {num(n.get('sent'))} sent")
-    return failed, total
+
+def collector_failures(st):
+    """{platform: error} from sync.run's stats."""
+    return {k: v["error"] for k, v in st.items() if k not in ("repos", "notify") and isinstance(v, dict) and "error" in v}
+
+def all_collectors_failed(st):
+    names = [k for k in st if k not in ("repos", "notify")]
+    return bool(names) and len(collector_failures(st)) == len(names)
 
 def cmd_sync(a):
     from . import sync
-    st = sync.run(platforms=a.platforms.split(",") if a.platforms else None, repo_poll=not a.no_repos, log=print if a.verbose else (lambda m: None))
+    try:
+        st = sync.run(platforms=a.platforms.split(",") if a.platforms else None, repo_poll=not a.no_repos, log=print if a.verbose else (lambda m: None))
+    except ValueError as ex:
+        print("error:", ex, file=sys.stderr); return EXIT_USAGE
     if a.json: emit(st)
-    else:
-        failed, total = print_sync_stats(st)
-        return EXIT_FAILURE if total and failed == total else EXIT_OK
-    return EXIT_OK
+    else: print_sync_stats(st)
+    return EXIT_FAILURE if all_collectors_failed(st) else EXIT_OK
 
 def cmd_init(a):
     from . import sync, snapshot, queries
@@ -252,13 +259,12 @@ def cmd_init(a):
         print(f"  {paint('✓', 'green')} {'repos':12s} {num(r.get('polled')):>5} polled   {num(r.get('errors')):>7} errors")
     con = _con(); snapshot.export_snapshot(con, out); status = queries.status(con); con.close()
     if a.json:
-        emit({"stats": st, "snapshot": out, "stale_platforms": status["stale_platforms"]}); return EXIT_OK
+        emit({"stats": st, "snapshot": out, "stale_platforms": status["stale_platforms"]}); return EXIT_FAILURE if all_collectors_failed(st) else EXIT_OK
     print(f"\nsnapshot written to {out}")
     stale = status["stale_platforms"]
     print(("stale collectors: " + ", ".join(stale)) if stale else "all collectors healthy")
     print("\nnext:\n  targetfinder sweep                       the report\n  targetfinder leads top --free            where to start\n  targetfinder schedule install --every 1  keep it fresh")
-    failed = [k for k, v in st.items() if k not in ("repos", "notify") and isinstance(v, dict) and "error" in v]
-    return EXIT_FAILURE if failed and len(failed) == len(names) else EXIT_OK
+    return EXIT_FAILURE if all_collectors_failed(st) else EXIT_OK
 
 def cmd_status(a, con):
     from . import queries
@@ -525,7 +531,8 @@ def main(argv=None):
         from . import sweep
         if a.sync:
             from . import sync
-            sync.run(log=lambda m: None)
+            for name, err in collector_failures(sync.run(log=lambda m: None)).items():
+                print(f"{name} failed, its data is from an earlier run: {err[:160]}", file=sys.stderr)
         text, raw = sweep.run(a.since, a.out_dir, write=not a.no_write, max_per_program=a.max_per_program, bulk_threshold=a.bulk_threshold, all_pushes=a.all_pushes, live_only=a.live_only)
         print(text); return EXIT_OK
     if a.cmd == "loop":
