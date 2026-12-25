@@ -35,17 +35,24 @@ without notice; the program page is the only source that counts when you submit.
 ## Quickstart
 
 ```bash
+pipx install targetfinder             # or: pip install targetfinder (Python 3.11+)
+targetfinder init                     # first run: collects every platform (10–20 min), writes public/ snapshots
+targetfinder sweep                    # the report: new programs, fee changes, added/removed targets, pushes, rankings
+```
+
+Or run it from source, with `bin/targetfinder` instead of `targetfinder`:
+
+```bash
 git clone https://github.com/NaroChatyan/targetfinder.git && cd targetfinder
-bin/targetfinder init                     # first run: collects every platform (10–20 min), writes public/ snapshots
-bin/targetfinder sweep                    # the report: new programs, fee changes, added/removed targets, pushes, rankings
+bin/targetfinder init
 ```
 
 Keep it fresh, pick one:
 
 ```bash
-bin/targetfinder sweep --sync             # on demand: collect, then report
-bin/targetfinder schedule install --every 1   # hourly in the background (systemd user timer on Linux, launchd on macOS; prints the schtasks command on Windows)
-bin/targetfinder loop --every 2           # foreground loop: sync + sweep every 2 hours, Ctrl-C to stop
+targetfinder sweep --sync             # on demand: collect, then report
+targetfinder schedule install --every 1   # hourly in the background (systemd user timer on Linux, launchd on macOS; prints the schtasks command on Windows)
+targetfinder loop --every 2           # foreground loop: sync + sweep every 2 hours, Ctrl-C to stop
 ```
 
 Or as a container, with the data kept in a named volume:
@@ -57,7 +64,8 @@ docker run -v targetfinder-data:/data targetfinder sweep
 docker run -i -v targetfinder-data:/data targetfinder          # the MCP server over stdio
 ```
 
-Reports land in `sweeps/SWEEP_<date>.md` with a JSON twin. The first run records a baseline, so the
+Reports land in `sweeps/SWEEP_<date>.md` with a JSON twin, in the repo or, for pip installs, under
+`~/.local/share/targetfinder` (Linux). The first run records a baseline, so the
 first sweep shows no "added" targets: changes are only reported for things TargetFinder had already seen.
 
 ## What you get
@@ -86,8 +94,8 @@ error, 3 every collector failed. Colors appear only on a terminal and honour `NO
 ### Alerts (Discord / Telegram)
 
 ```bash
-bin/targetfinder notify setup --discord <webhook-url> --telegram-token <bot-token> --telegram-chat <chat-id>
-bin/targetfinder notify test
+targetfinder notify setup --discord <webhook-url> --telegram-token <bot-token> --telegram-chat <chat-id>
+targetfinder notify test
 ```
 
 After every sync you get: brand-new programs with their scope, watchlist changes (targets, fee, rewards,
@@ -99,7 +107,7 @@ in `DISCORD_WEBHOOK_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`.
 ### MCP (Claude Code, Cursor, any MCP client)
 
 ```json
-{"mcpServers": {"targetfinder": {"command": "/path/to/targetfinder/bin/targetfinder", "args": ["mcp"]}}}
+{"mcpServers": {"targetfinder": {"command": "targetfinder", "args": ["mcp"]}}}
 ```
 
 Start with the `guide` tool. `recent_target_changes` and `recent_repo_pushes` take an `after_id` cursor
