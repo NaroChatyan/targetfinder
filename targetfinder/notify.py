@@ -21,7 +21,8 @@ def load_config():
     cfg = {}
     if os.path.exists(CONFIG_PATH):
         try:
-            cfg = json.load(open(CONFIG_PATH))
+            with open(CONFIG_PATH, encoding="utf-8") as f:
+                cfg = json.load(f)
         except Exception:
             cfg = {}
     if os.environ.get("DISCORD_WEBHOOK_URL"): cfg["discord_webhook"] = os.environ["DISCORD_WEBHOOK_URL"]

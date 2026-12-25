@@ -11,12 +11,13 @@ TEAM_FIELDS = """
   most_recent_sla_snapshot { average_time_to_first_program_response }
   external_program { id offers_rewards }
   profile_picture(size: medium)
-  structured_scopes(first: 250, archived: false) { pageInfo { endCursor hasNextPage } edges { node { asset_type asset_identifier eligible_for_bounty eligible_for_submission max_severity instruction created_at updated_at } } }
+  structured_scopes(first: 50, archived: false) { pageInfo { endCursor hasNextPage } edges { node { asset_type asset_identifier eligible_for_bounty eligible_for_submission max_severity instruction created_at updated_at } } }
 """
+# Only 50 scopes per team here: asking for 250 makes HackerOne time out. finish_scopes() fetches the rest.
 DIRECTORY = """query DirectoryQuery($first: Int, $after: String, $where: FiltersTeamFilterInput, $secureOrderBy: FiltersTeamFilterOrder) {
   teams(first: $first, after: $after, where: $where, secure_order_by: $secureOrderBy) {
     pageInfo { endCursor hasNextPage } edges { node { %s } } } }""" % TEAM_FIELDS
-SCOPES_PAGE = """query Scopes($handle: String!, $after: String) { team(handle: $handle) { structured_scopes(first: 250, after: $after, archived: false) {
+SCOPES_PAGE = """query Scopes($handle: String!, $first: Int, $after: String) { team(handle: $handle) { structured_scopes(first: $first, after: $after, archived: false) {
   pageInfo { endCursor hasNextPage } edges { node { asset_type asset_identifier eligible_for_bounty eligible_for_submission max_severity instruction created_at updated_at } } } } }"""
 
 def _where():
@@ -88,32 +89,52 @@ def parse_listing(payload, now=None):
     return out
 
 # ---- fetchers ------------------------------------------------------------------------------------
-def _page(after):
-    q = {"operationName": "DirectoryQuery", "query": DIRECTORY, "variables": {"first": 50, "after": after, "where": _where(), "secureOrderBy": {"launched_at": {"_direction": "DESC"}}}}
-    d = http.post_json(GQL, q, headers={"Accept": "application/json"})
-    if d.get("errors"):
-        raise RuntimeError("hackerone graphql: " + json.dumps(d["errors"])[:300])
-    return d
+PAGE_SIZES = (50, 25, 10)            # teams per directory page
+SCOPE_PAGE_SIZES = (250, 100, 25)    # scopes per page of one team
+MAX_SCOPE_PAGES = 400                # the biggest program needs about 50
+
+def _is_timeout(errors):
+    return bool(errors) and all("Timeout on" in (e.get("message") or "") for e in errors)
+
+def _query(operation, query, variables, sizes, log=None):
+    """Run one paged query. Errors arrive as HTTP 200 with partial data, so any error raises; timeouts retry with a smaller page first."""
+    errors = None
+    for first in sizes:
+        d = http.post_json(GQL, {"operationName": operation, "query": query, "variables": {**variables, "first": first}}, headers={"Accept": "application/json"})
+        errors = d.get("errors")
+        if not errors:
+            return d
+        if not _is_timeout(errors):
+            break
+        if log:
+            log(f"hackerone {operation} (first={first}): resolver timeout")
+    raise RuntimeError("hackerone graphql: " + json.dumps(errors)[:300])
+
+def _page(after, log=None):
+    """One directory page."""
+    return _query("DirectoryQuery", DIRECTORY, {"after": after, "where": _where(), "secureOrderBy": {"launched_at": {"_direction": "DESC"}}}, PAGE_SIZES, log)
 
 def _more_scopes(handle, after, log):
-    """Page the remaining structured scopes of a program with more than 250 assets."""
+    """The rest of one program's scopes, all of them or an error."""
     out = []
-    for _ in range(80):
-        d = http.post_json(GQL, {"operationName": "Scopes", "query": SCOPES_PAGE, "variables": {"handle": handle, "after": after}}, headers={"Accept": "application/json"})
+    for _ in range(MAX_SCOPE_PAGES):
+        d = _query("Scopes", SCOPES_PAGE, {"handle": handle, "after": after}, SCOPE_PAGE_SIZES, log)
         out += parse_scope(d, handle)
-        pi = (((d.get("data") or {}).get("team") or {}).get("structured_scopes") or {}).get("pageInfo") or {}
+        pi = (((d.get("data") or {}).get("team") or {}).get("structured_scopes") or {}).get("pageInfo")
+        if pi is None:
+            raise RuntimeError("no structured_scopes in the response")
         if not pi.get("hasNextPage"):
-            break
+            log(f"hackerone {handle}: +{len(out)} scopes beyond the first page")
+            return out
         after = pi.get("endCursor")
-    log(f"hackerone {handle}: +{len(out)} scopes beyond the first page")
-    return out
+    raise RuntimeError(f"more than {MAX_SCOPE_PAGES} scope pages")
 
 @register("HackerOne")
 def collect(existing, log):
     programs = []; after = None; page = 0
     while True:
         page += 1
-        d = _page(after)
+        d = _page(after, log)
         programs += parse_listing(d)
         log(f"hackerone directory page {page}: {len(programs)} teams")
         pi = d["data"]["teams"]["pageInfo"]
@@ -124,7 +145,7 @@ def collect(existing, log):
     return {"platform": "HackerOne", "programs": programs, "complete": True}
 
 def finish_scopes(programs, log, more=None):
-    """Fetch the remaining scope pages of programs with more than 250 assets. A failed page sets targets=None
+    """Fetch the remaining scope pages of programs whose scope does not fit in the directory page. A failed page sets targets=None
     so the stored scope is kept, instead of shrinking it to page one and reporting every later asset as removed."""
     more = more or _more_scopes
     for p in programs:

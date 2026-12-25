@@ -4,7 +4,7 @@ The API is served by `targetfinder serve` on `http://127.0.0.1:8787/api/` (no au
 binds to localhost). Every list response is `{"items": [...], "page": {...}}`; every error is
 `{"error": {"code": "bad_request|not_found|payload_too_large|server_error", "message": "..."}}`.
 Timestamps are ISO-8601 UTC strings. Program ids are `<platform-slug>:<handle>` in lowercase
-(`hackerone:gitlab`, `bugcrowd:engagements/example`, `intigriti:upcloud`, `sherlock:56`).
+(`hackerone:gitlab`, `bugcrowd:engagements/example`, `intigriti:upcloud`, `sherlock:bounty-45`).
 
 ## Objects
 

@@ -42,7 +42,7 @@ USER_AGENT = os.environ.get("TARGETFINDER_USER_AGENT", f"targetfinder/{VERSION} 
 HTTP_TIMEOUT = 45
 # minimum seconds between two requests to the same host (one request in flight per host)
 HOST_DELAY = {"default": 1.0, "hackerone.com": 1.5, "bugcrowd.com": 1.0, "hackenproof.com": 1.0, "immunefi.com": 1.0,
-              "api.yeswehack.com": 1.0, "raw.githubusercontent.com": 1.0, "app.intigriti.com": 1.0, "audits.sherlock.xyz": 1.0}
+              "api.yeswehack.com": 1.0, "raw.githubusercontent.com": 1.0, "app.intigriti.com": 1.0, "app.sherlock.xyz": 1.0}
 # re-fetch per-program detail pages at most this often unless the listing says the program changed
 DETAIL_REFRESH_SECONDS = 24 * 3600
 REPO_POLL_WORKERS = 4

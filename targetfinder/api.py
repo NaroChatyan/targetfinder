@@ -75,6 +75,8 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(raw.decode() or "{}")
         except Exception:
             return self._bad("invalid JSON body")
+        if not isinstance(body, dict):
+            return self._bad("the JSON body must be an object")
         try:
             con = db.connect()
             try:

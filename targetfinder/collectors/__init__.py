@@ -1,4 +1,5 @@
-"""Platform collectors. Each exposes collect(existing, log) -> {"platform": str, "programs": [program], "complete": bool}.
+"""Platform collectors. Each exposes collect(existing, log) -> {"platform": str, "programs": [program], "complete": bool}
+plus an optional "renames": {old program id: new program id} when the platform renumbered programs already stored.
 
 program contract (plain dicts):
   id, platform, handle, name, link, profile_picture, program_kind (bounty|vdp|contest|challenge), program_status (active|paused),
@@ -8,7 +9,7 @@ program contract (plain dicts):
   payout_facts [ {metric, amount, currency, unit, source_label, source_field, period, basis} ], policy_url, safe_harbor, raw (small dict)
 target contract: identifier, hint_type, display_name, description, in_scope, eligible_for_bounty, severity_label, severity_score,
   source_url, source_added_at, metadata (dict)
-`existing` is {program id: {"detail_marker": str, "detail_fetched_at": iso, "has_targets": bool}}.
+`existing` is {program id: {"name": str, "detail_marker": str, "detail_fetched_at": iso, "has_targets": bool}}.
 """
 from .. import config
 
@@ -19,7 +20,7 @@ def platform_slug(name):
     return str(name).strip().lower().replace(" ", "-")
 
 def program_id(platform, handle):
-    """Program ids are `<platform-slug>:<handle>` in lowercase, e.g. hackerone:gitlab, sherlock:56."""
+    """Program ids are `<platform-slug>:<handle>` in lowercase, e.g. hackerone:gitlab, sherlock:bounty-45."""
     return f"{platform_slug(platform)}:{str(handle).strip().lower()}"
 
 def need_detail(existing, pid, marker):

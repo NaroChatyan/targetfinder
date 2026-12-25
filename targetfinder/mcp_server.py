@@ -9,7 +9,7 @@ GUIDE = {
                    "program_brief (one-screen summary)", "list_targets (scope of one program with scores)", "recent_target_changes (added/readded/updated/removed; after_id cursor for polling)",
                    "recent_repo_pushes (source pushes with compare links)", "leads (top/hot/solid/possible)", "rankings (scope/rewards/updates/status/payouts/response/all)",
                    "find_program_by_target (reverse lookup)", "watchlist_new_targets (new in-scope targets for a list of programs)", "run_sweep (the standing report)"],
-    "ids": "Program ids are <platform-slug>:<handle>, e.g. hackerone:gitlab, bugcrowd:engagements/example, sherlock:56.",
+    "ids": "Program ids are <platform-slug>:<handle>, e.g. hackerone:gitlab, bugcrowd:engagements/example, sherlock:bounty-45.",
     "filters": {"platforms": "platform names (HackerOne, Bugcrowd, Intigriti, YesWeHack, HackenProof, Sherlock, Immunefi when enabled)", "tags": "scope/language tags: domain, wildcard, api, mobile, source code, smart contract, solidity, rust, ...",
                 "free_submission_only": "drop programs with a paid submission fee or deposit", "competition": "low|medium|high|unknown (heuristic, docs/SCORING.md)", "type": "added|readded|updated|removed"},
     "cursors": "recent_target_changes and recent_repo_pushes accept after_id (oldest-first) and return page.next_after_id; persist it between polls.",

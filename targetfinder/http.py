@@ -7,8 +7,9 @@ _host_locks = {}      # host -> lock held for the whole wait + request
 _lock = threading.Lock()
 
 class HttpError(Exception):
-    def __init__(self, status, body, url):
-        super().__init__(f"HTTP {status} for {url}")
+    def __init__(self, status, body, url, headers=None):
+        note = " (bot challenge: the site refuses automated clients)" if headers is not None and headers.get("cf-mitigated") == "challenge" else ""
+        super().__init__(f"HTTP {status}{note} for {url}")
         self.status, self.body, self.url = status, body, url
 
 def reset_throttle():
@@ -51,10 +52,10 @@ def fetch(url, data=None, headers=None, method=None, timeout=None, retries=3, ac
             except urllib.error.HTTPError as e:
                 raw = e.read()
                 if e.code in (429, 500, 502, 503, 504) and attempt < retries - 1:
-                    last = HttpError(e.code, raw, url)
+                    last = HttpError(e.code, raw, url, e.headers)
                     backoff = min(60, 2 ** attempt * 3 + (retry_after_seconds(e.headers.get("Retry-After")) or 0))
                 else:
-                    raise HttpError(e.code, raw, url)
+                    raise HttpError(e.code, raw, url, e.headers)
             except Exception as ex:
                 last = ex
                 backoff = 2 ** attempt
