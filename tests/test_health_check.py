@@ -167,6 +167,37 @@ class SnapshotHealth(DbCase):
         self.assertEqual((h["last_ok_at"], h["last_error"]), ("2026-12-01T00:00:00Z", "boom"))
 
 
+class HistoryPaging(DbCase):
+    """Events and pushes share one timeline; paging must not repeat or skip rows."""
+    def setUp(self):
+        super().setUp()
+        helpers.apply(self.con, [helpers.program("testplat:a", [helpers.target("https://github.com/acme/app", hint_type="source code")])])
+        self.con.execute("DELETE FROM program_events")
+        rid = self.count("SELECT id FROM repos")
+        for i in range(7):
+            at = f"2026-12-{i // 2 + 1:02d}T00:00:00Z"   # some rows share a timestamp
+            self.con.execute("INSERT INTO program_events(program_id, observed_at, change_type, category) VALUES('testplat:a',?,'paused','status')", (at,))
+            self.con.execute("INSERT INTO repo_changes(repo_id, before_sha, after_sha, observed_at) VALUES(?,?,?,?)", (rid, "a" * 40, f"{i:040d}", at))
+        self.con.commit()
+
+    def pages(self, **kw):
+        from targetfinder import activity
+        rows, offset = [], 0
+        for _ in range(20):
+            res = activity.history_changes(self.con, limit=3, offset=offset, **kw)
+            rows += res["items"]
+            if not res["page"]["next_cursor"]: return rows, res["page"]["total"]
+            offset = int(res["page"]["next_cursor"])
+        self.fail("paging never ends")
+
+    def test_every_row_once_in_order(self):
+        for category, want in ((None, 14), ("status", 7), ("repositories", 7)):
+            with self.subTest(category):
+                rows, total = self.pages(category=category)
+                self.assertEqual((len(rows), len({r["id"] for r in rows}), total), (want, want, want))
+                self.assertEqual([r["at"] for r in rows], sorted((r["at"] for r in rows), reverse=True))
+
+
 class ApiBody(unittest.TestCase):
     def test_non_object_body_is_a_bad_request(self):
         helpers.temp_db()

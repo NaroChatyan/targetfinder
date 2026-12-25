@@ -133,9 +133,10 @@ def history_changes(con, program_id=None, limit=50, offset=0, since_ts=None, cat
     w = (" WHERE " + " AND ".join(where)) if where else ""
     items = []
     total = 0
+    need = limit + offset   # both sources from the top; the page is cut after merging
     if category != "repositories":
         total = con.execute(f"SELECT COUNT(*) FROM program_events e{w}", args).fetchone()[0]
-        for e in con.execute(f"SELECT e.*, p.name, p.platform, p.data, p.handle, p.id pid FROM program_events e JOIN programs p ON p.id=e.program_id{w} ORDER BY e.observed_at DESC, e.id DESC LIMIT ? OFFSET ?", args + [limit, offset]):
+        for e in con.execute(f"SELECT e.*, p.name, p.platform, p.data, p.handle, p.id pid FROM program_events e JOIN programs p ON p.id=e.program_id{w} ORDER BY e.observed_at DESC, e.id DESC LIMIT ?", args + [need]):
             counts = db.uj(e["counts"]) or {}
             summ = {"scope": f"Scope: {counts.get('added',0)} added, {counts.get('removed',0)} removed, {counts.get('updated',0)} updated", "rewards_changed": "Rewards changed", "fee_changed": "Submission fee changed",
                     "first_seen": "Program first seen", "left_listing": "Program left the listing", "returned": "Program returned", "paused": "Program paused", "resumed": "Program resumed", "updated": "Program details updated"}.get(e["change_type"], e["change_type"])
@@ -146,12 +147,14 @@ def history_changes(con, program_id=None, limit=50, offset=0, since_ts=None, cat
         if program_id: rw.append("p.id=?"); ra.append(program_id)
         if since_ts: rw.append("rc.observed_at>=?"); ra.append(since_ts)
         rq = (" AND " + " AND ".join(rw)) if rw else ""
-        for rc in con.execute(f"""SELECT rc.id, rc.observed_at, rc.ref_name, rc.before_sha, rc.after_sha, rc.push_kind, r.full_name, r.url, r.provider, p.id AS pid, p.name, p.platform, p.handle, p.data FROM repo_changes rc JOIN repos r ON r.id=rc.repo_id
-                                  JOIN targets t ON t.repo_url=r.url AND t.is_active=1 JOIN programs p ON p.id=t.program_id WHERE 1=1{rq} GROUP BY rc.id, p.id ORDER BY rc.observed_at DESC LIMIT ?""", ra + [limit + offset]):
+        pushes = f"""FROM repo_changes rc JOIN repos r ON r.id=rc.repo_id JOIN targets t ON t.repo_url=r.url AND t.is_active=1 JOIN programs p ON p.id=t.program_id WHERE 1=1{rq} GROUP BY rc.id, p.id"""
+        total += con.execute(f"SELECT COUNT(*) FROM (SELECT 1 {pushes})", ra).fetchone()[0]
+        for rc in con.execute(f"""SELECT rc.id, rc.observed_at, rc.ref_name, rc.before_sha, rc.after_sha, rc.push_kind, r.full_name, r.url, r.provider, p.id AS pid, p.name, p.platform, p.handle, p.data
+                                  {pushes} ORDER BY rc.observed_at DESC, rc.id DESC, p.id LIMIT ?""", ra + [need]):
             items.append({"id": f"rc-{rc['id']}", "program": _program_ref(rc), "at": rc["observed_at"], "category": "repositories", "type": "push", "summary": f"Push to {rc['full_name']} ({rc['push_kind'] or 'unclassified'})",
                           "counts": None, "before": {"sha": rc["before_sha"]}, "after": {"sha": rc["after_sha"], "ref": rc["ref_name"], "repo": rc["full_name"], "compare_url": repowatch_compare(rc)}, "source": "repository_monitor"})
         items.sort(key=lambda x: x["at"], reverse=True)
-        items = items[:limit]
+    items = items[offset:need]
     return {"items": items, "page": {"total": total, "limit": limit, "offset": offset, "returned": len(items), "next_cursor": str(offset + limit) if offset + limit < total else None,
                                      "tracking_since": db.kv_get(con, "tracking_since"), "as_of": config.iso()}}
 

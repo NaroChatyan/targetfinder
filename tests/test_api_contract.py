@@ -170,6 +170,16 @@ class ApiContract(unittest.TestCase):
 
     def test_mcp_tool_names(self):
         self.assertEqual([t["name"] for t in mcp_server.TOOLS], MCP_TOOLS)
+
+    def test_mcp_tools_are_documented(self):
+        from targetfinder import mcp_server
+        for t in mcp_server.TOOLS:
+            with self.subTest(t["name"]):
+                self.assertTrue(t["title"]); self.assertGreater(len(t["description"]), 150)
+                self.assertTrue(any(n in t["description"] for n in MCP_TOOLS if n != t["name"]), "name an alternative")
+                self.assertEqual(t["annotations"]["readOnlyHint"], t["name"] != "run_sweep")
+                for name, p in t["inputSchema"]["properties"].items():
+                    self.assertTrue(p.get("description"), name)
         con = db.connect()
         res = mcp_server.call(con, "get_program", {"program_id": "testplat:acme"})
         self.assertEqual(res["id"], "testplat:acme"); self.assertIn("scope_counts", res)
