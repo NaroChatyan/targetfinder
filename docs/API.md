@@ -90,5 +90,5 @@ default (`compact: false` for full ones).
 
 Client registration (Claude Code example):
 ```json
-{"mcpServers": {"targetfinder": {"command": "/path/to/targetfinder/bin/targetfinder", "args": ["mcp"]}}}
+{"mcpServers": {"targetfinder": {"command": "targetfinder", "args": ["mcp"]}}}
 ```
