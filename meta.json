@@ -1,0 +1,26 @@
+{
+"counts": {
+"collector_runs.json": 6,
+"payouts_90d.json": 121018,
+"program_events_90d.json": 1010,
+"programs.json": 1551,
+"repo_changes_90d.json": 9681,
+"repos.json": 855,
+"target_changes_90d.json": 4659,
+"targets.json": 59825
+},
+"excluded_platforms": [],
+"exported_at": "2026-12-26T07:36:34Z",
+"kv": {
+"last_sync_at": "2026-12-26T07:36:33Z",
+"platform_synced:Bugcrowd": "2026-12-26T07:34:39Z",
+"platform_synced:HackenProof": "2026-12-23T10:29:53Z",
+"platform_synced:HackerOne": "2026-12-26T07:34:14Z",
+"platform_synced:Intigriti": "2026-12-26T07:34:40Z",
+"platform_synced:Sherlock": "2026-12-26T07:34:56Z",
+"platform_synced:YesWeHack": "2026-12-26T07:34:55Z",
+"tracking_since": "2026-10-29T18:16:17Z"
+},
+"version": "0.1.2",
+"window_days": 90
+}

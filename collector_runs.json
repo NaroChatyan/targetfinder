@@ -1,0 +1,50 @@
+[
+{
+"error": null,
+"finished_at": "2026-12-26T07:34:17Z",
+"ok": 1,
+"platform": "HackerOne",
+"programs": 591,
+"started_at": "2026-12-26T07:26:23Z"
+},
+{
+"error": null,
+"finished_at": "2026-12-26T07:34:39Z",
+"ok": 1,
+"platform": "Bugcrowd",
+"programs": 296,
+"started_at": "2026-12-26T07:34:17Z"
+},
+{
+"error": null,
+"finished_at": "2026-12-26T07:34:40Z",
+"ok": 1,
+"platform": "Intigriti",
+"programs": 202,
+"started_at": "2026-12-26T07:34:39Z"
+},
+{
+"error": null,
+"finished_at": "2026-12-26T07:34:55Z",
+"ok": 1,
+"platform": "YesWeHack",
+"programs": 47,
+"started_at": "2026-12-26T07:34:40Z"
+},
+{
+"error": "hackenproof: program list not found in the page",
+"finished_at": "2026-12-26T07:34:56Z",
+"ok": 0,
+"platform": "HackenProof",
+"programs": 0,
+"started_at": "2026-12-26T07:34:55Z"
+},
+{
+"error": null,
+"finished_at": "2026-12-26T07:34:56Z",
+"ok": 1,
+"platform": "Sherlock",
+"programs": 41,
+"started_at": "2026-12-26T07:34:56Z"
+}
+]
