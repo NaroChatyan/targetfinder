@@ -1,10 +1,11 @@
-"""HackenProof: Nuxt __NUXT_DATA__ payload (devalue encoding) on the listing and program pages."""
+"""HackenProof: Nuxt payload (devalue encoding) from _payload.json on the listing and program pages."""
 import re, json
 from .. import http, config
 from . import register, need_detail, program_id
 
-LIST = "https://hackenproof.com/programs?page={page}"
+LIST = "https://hackenproof.com/programs/_payload.json?page={page}"
 DETAIL = "https://hackenproof.com/programs/{slug}"
+DETAIL_PAYLOAD = "https://hackenproof.com/programs/{slug}/_payload.json"
 
 def devalue(data):
     memo = {}
@@ -32,10 +33,21 @@ def devalue(data):
     return rec(0)
 
 def nuxt_data(html):
+    if not html:
+        return None
+    s = html.lstrip()
+    if s.startswith("["):
+        try:
+            return devalue(json.loads(s))
+        except ValueError:
+            return None
     m = re.search(r'<script[^>]*id="__NUXT_DATA__"[^>]*>(.*?)</script>', html, re.S)
     if not m:
         return None
-    return devalue(json.loads(m.group(1)))
+    try:
+        return devalue(json.loads(m.group(1)))
+    except ValueError:
+        return None
 
 def _count(v):
     """submittedReports is an int for public programs and the string "Private" otherwise."""
@@ -145,7 +157,7 @@ def collect(existing, log):
         slug = p["handle"]
         if need_detail(existing, p["id"], p["detail_marker"]):
             try:
-                html = http.get_text(DETAIL.format(slug=slug))
+                html = http.get_text(DETAIL_PAYLOAD.format(slug=slug))
             except Exception as ex:
                 log(f"hackenproof detail {slug}: {ex}"); continue
             det = parse_detail(html, slug)

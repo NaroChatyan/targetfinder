@@ -124,6 +124,14 @@ class HackenProof(unittest.TestCase):
         root = hackenproof.nuxt_data(load("hackenproof", "programs.html"))
         self.assertEqual(root["data"]["programs-api-bounty"]["programs"][0]["slug"], "rhea-finance-smart-contracts")
 
+    def test_nuxt_data_decodes_raw_payload_json(self):
+        payload = json.dumps([{"data": 1}, {"programs-api-bounty": 2}, {"programs": 3, "next_page": 4}, [5], 2,
+                              {"slug": 6, "name": 7, "state": 8, "status": 9}, "acme", "Acme", "published", "active"])
+        progs = hackenproof.parse_listing(payload)
+        self.assertEqual(len(progs), 1)
+        self.assertEqual(progs[0]["id"], "hackenproof:acme")
+        self.assertEqual(hackenproof.listing_page(payload)[1], 2)
+
 
 class Sherlock(unittest.TestCase):
     def test_parse_listing_deposit_is_fee(self):
