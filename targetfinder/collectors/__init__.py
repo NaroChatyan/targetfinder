@@ -11,6 +11,7 @@ target contract: identifier, hint_type, display_name, description, in_scope, eli
   source_url, source_added_at, metadata (dict)
 `existing` is {program id: {"name": str, "detail_marker": str, "detail_fetched_at": iso, "has_targets": bool}}.
 """
+import hashlib
 from .. import config
 
 # display name per platform slug; the slug is the first part of every program id
@@ -23,6 +24,14 @@ def program_id(platform, handle):
     """Program ids are `<platform-slug>:<handle>` in lowercase, e.g. hackerone:gitlab, sherlock:bounty-45."""
     return f"{platform_slug(platform)}:{str(handle).strip().lower()}"
 
+def refresh_window(pid):
+    """Deterministic per-program refresh interval in [0.75, 1.50] * DETAIL_REFRESH_SECONDS to avoid thundering-herd expiry."""
+    base = config.DETAIL_REFRESH_SECONDS
+    if base <= 0:
+        return 0
+    h = int.from_bytes(hashlib.blake2b(str(pid).encode("utf-8"), digest_size=4).digest(), "big")
+    return base * (0.75 + 0.75 * (h / 0xFFFFFFFF))
+
 def need_detail(existing, pid, marker):
     e = existing.get(pid)
     if not e or not e.get("has_targets"):
@@ -32,7 +41,7 @@ def need_detail(existing, pid, marker):
     last = config.parse_ts(e.get("detail_fetched_at"))
     if not last:
         return True
-    return (config.utcnow() - last).total_seconds() > config.DETAIL_REFRESH_SECONDS
+    return (config.utcnow() - last).total_seconds() > refresh_window(pid)
 
 REGISTRY = {}
 

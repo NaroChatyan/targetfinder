@@ -1,7 +1,8 @@
 """Collect → diff → persist.
 
 mode="live" emits events; mode="baseline" records state silently (first listing of a platform)."""
-import json, traceback, time
+import json, traceback, time, threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from . import db, config, normalize, intel
 from .collectors import load_all
 
@@ -160,9 +161,13 @@ def apply_targets(con, pid, targets, now, source, mode="live", changed_at=None, 
         if not base_ts:
             la = con.execute("SELECT launch_at, added_at FROM programs WHERE id=?", (pid,)).fetchone()
             base_ts = (la["launch_at"] if la and la["launch_at"] and la["launch_at"] < now else None) or (la["added_at"] if la and la["added_at"] and la["added_at"] < now[:10] else None)
+    seen_repos = set()
+    touch_ids = []
     for norm, row in new.items():
         old = old_rows.get(norm)
-        _ensure_repo(con, row["_repo"])
+        if row["_repo"] and row["_repo"][0] not in seen_repos:
+            seen_repos.add(row["_repo"][0])
+            _ensure_repo(con, row["_repo"])
         if old is None:
             if not insert_missing:
                 continue
@@ -218,8 +223,17 @@ def apply_targets(con, pid, targets, now, source, mode="live", changed_at=None, 
                 con.execute("INSERT INTO target_changes(target_id, program_id, change_type, changed_at, diff, source) VALUES(?,?,?,?,?,?)", (tid, pid, "updated", changed_at, db.j({"before": before, "after": after}), source))
             counts["updated"] += 0 if baseline else 1
         else:
-            con.execute("UPDATE targets SET last_seen=?, metadata=?, severity_score=COALESCE(?, severity_score), source_url=COALESCE(?, source_url) WHERE id=?",
-                        (now, db.j(row["metadata"]) if row["metadata"] else old["metadata"], row["severity_score"], row["source_url"], tid))
+            new_meta = db.j(row["metadata"]) if row["metadata"] else old["metadata"]
+            new_sev = row["severity_score"] if row["severity_score"] is not None else old["severity_score"]
+            new_src = row["source_url"] if row["source_url"] is not None else old["source_url"]
+            if new_meta == old["metadata"] and new_sev == old["severity_score"] and new_src == old["source_url"]:
+                touch_ids.append(tid)
+            else:
+                con.execute("UPDATE targets SET last_seen=?, metadata=?, severity_score=?, source_url=? WHERE id=?",
+                            (now, new_meta, new_sev, new_src, tid))
+    for i in range(0, len(touch_ids), 500):
+        chunk = touch_ids[i:i + 500]
+        con.execute("UPDATE targets SET last_seen=? WHERE id IN (%s)" % ",".join("?" * len(chunk)), [now] + chunk)
     for norm in (old_active - set(new.keys())) if mode == "live" else set():
         old = old_rows[norm]
         con.execute("UPDATE targets SET is_active=0, removed_at=?, last_change_type='removed', last_changed_at=? WHERE id=?", (changed_at, changed_at, old["id"]))
@@ -305,17 +319,35 @@ def run(platforms=None, log=print, repo_poll=True, con=None, on_platform=None):
     from .collectors import btd; btd.clear()   # scope mirror is re-downloaded once per run
     if db.kv_get(con, "tracking_since") is None:
         db.kv_set(con, "tracking_since", started); con.commit()   # change history is meaningful from this instance's first sync on
+    log_lock = threading.Lock()
     def L(msg):
-        lines.append(f"{config.iso()} {msg}"); log(msg)
-    for name, fn in reg.items():
-        if platforms and name not in platforms:
-            continue
+        with log_lock:
+            lines.append(f"{config.iso()} {msg}"); log(msg)
+    selected = [(name, fn) for name, fn in reg.items() if not platforms or name in platforms]
+    existing_by = {name: load_existing(con, name) for name, _ in selected}
+    from . import repowatch
+    initial_repos = repowatch.active_repos(con) if repo_poll else []
+
+    def _collect_one(name, fn, existing):
         t0 = time.time(); t0_iso = config.iso()
         try:
-            existing = load_existing(con, name)
             res = fn(existing, L)
             if not res.get("programs"):   # changed page or a block, never a real answer
                 raise RuntimeError("the collector returned no programs")
+            return name, t0, t0_iso, res, None, None
+        except Exception as ex:
+            return name, t0, t0_iso, None, ex, traceback.format_exc(limit=3)
+
+    def _commit_one(name, t0, t0_iso, res, err, tb):
+        if err is not None:
+            con.rollback()   # nothing from this platform is kept: stored programs and targets stay as they were
+            allstats[name] = {"error": str(err)[:300]}
+            con.execute("INSERT INTO collector_runs(platform, started_at, finished_at, ok, programs, error) VALUES(?,?,?,0,0,?)", (name, t0_iso, config.iso(), str(err)[:500]))
+            con.commit()
+            L(f"{name} FAILED: {err}\n{tb or ''}".rstrip())
+            if on_platform: on_platform(name, allstats[name])
+            return
+        try:
             st = apply_platform(con, name, res, L)
             st["seconds"] = round(time.time() - t0, 1)
             allstats[name] = st
@@ -324,16 +356,32 @@ def run(platforms=None, log=print, repo_poll=True, con=None, on_platform=None):
             L(f"{name}: {st}")
             if on_platform: on_platform(name, st)
         except Exception as ex:
-            con.rollback()   # nothing from this platform is kept: stored programs and targets stay as they were
+            con.rollback()
             allstats[name] = {"error": str(ex)[:300]}
             con.execute("INSERT INTO collector_runs(platform, started_at, finished_at, ok, programs, error) VALUES(?,?,?,0,0,?)", (name, t0_iso, config.iso(), str(ex)[:500]))
             con.commit()
             L(f"{name} FAILED: {ex}\n{traceback.format_exc(limit=3)}")
             if on_platform: on_platform(name, allstats[name])
+
+    prefetched_repos = None
+    total_tasks = len(selected) + (1 if (repo_poll and initial_repos) else 0)
+    if total_tasks > 1:
+        with ThreadPoolExecutor(max_workers=total_tasks) as pool:
+            repo_fut = pool.submit(repowatch.fetch_heads, initial_repos, L) if (repo_poll and initial_repos) else None
+            plat_futs = [pool.submit(_collect_one, name, fn, existing_by[name]) for name, fn in selected]
+            for fut in as_completed(plat_futs):
+                _commit_one(*fut.result())
+            if repo_fut is not None:
+                try:
+                    prefetched_repos = repo_fut.result()
+                except Exception as ex:
+                    L(f"repo prefetch failed ({ex}); retrying synchronously")
+    else:
+        for name, fn in selected:
+            _commit_one(*_collect_one(name, fn, existing_by[name]))
     if repo_poll:
         try:
-            from . import repowatch
-            allstats["repos"] = repowatch.poll(con, L)
+            allstats["repos"] = repowatch.poll(con, L, prefetched=prefetched_repos)
         except Exception as ex:
             allstats["repos"] = {"error": str(ex)[:300]}; L(f"repo poll FAILED: {ex}")
     try:

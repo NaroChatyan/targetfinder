@@ -1,7 +1,7 @@
 """HackerOne: unauthenticated GraphQL directory + structured scopes + public stats."""
-import json
+import json, hashlib
 from .. import http, config
-from . import register, program_id
+from . import register, need_detail, program_id
 
 GQL = "https://hackerone.com/graphql"
 TEAM_FIELDS = """
@@ -59,6 +59,17 @@ def _facts(t):
         if d: facts.append({"metric": "last_report_resolved_at", "amount": d.timestamp(), "currency": None, "unit": "epoch_seconds", "source_label": "Last report resolved", "source_field": "last_report_resolved_at", "period": "current", "basis": "reported"})
     return facts
 
+def _scope_marker(ss):
+    """Stable fingerprint of the first scope page + cursor so unchanged >50-scope programs skip full re-paging."""
+    edges = ss.get("edges") or []
+    pi = ss.get("pageInfo") or {}
+    h = hashlib.sha1()
+    h.update(f"{bool(pi.get('hasNextPage'))}|{pi.get('endCursor') or ''}|".encode("utf-8"))
+    for x in edges:
+        n = x.get("node") or {}
+        h.update(f"{n.get('asset_identifier')}|{n.get('asset_type')}|{n.get('eligible_for_submission')}|{n.get('eligible_for_bounty')}|{n.get('max_severity')}|{n.get('updated_at')}\n".encode("utf-8"))
+    return "s1:" + h.hexdigest()[:16]
+
 def parse_listing(payload, now=None):
     """Programs from one DirectoryQuery response page. Targets come from the embedded first scope page; when the team has more,
     the program carries `_scope_cursor` and collect() fetches the rest with parse_scope."""
@@ -81,7 +92,7 @@ def parse_listing(payload, now=None):
             "reward_status": "paid" if offers else "no_reward", "bounty_min": float(t["base_bounty"]) if offers and t.get("base_bounty") else None,
             "bounty_max": None, "reward_currency": (t.get("currency") or "usd").upper(), "launch_at": t.get("launched_at"), "launch_at_precision": "time",
             "ends_at": None, "report_count": t.get("resolved_report_count"), "report_count_source": "resolved_report_count", "report_count_label": "resolved reports total",
-            "fee": None, "detail_marker": now[:13], "targets": [_target(x["node"], handle) for x in ss.get("edges") or []], "payout_facts": _facts(t),
+            "fee": None, "detail_marker": _scope_marker(ss), "targets": [_target(x["node"], handle) for x in ss.get("edges") or []], "payout_facts": _facts(t),
             "policy_url": f"https://hackerone.com/{handle}?type=team", "safe_harbor": None,
             "raw": {"submission_state": sub, "state": t.get("state"), "triage_active": t.get("triage_active"), "website": t.get("website"), "response_efficiency_percentage": t.get("response_efficiency_percentage")},
             "_scope_cursor": pi.get("endCursor") if pi.get("hasNextPage") else None,
@@ -141,18 +152,28 @@ def collect(existing, log):
         if not pi.get("hasNextPage") or page > 200:
             break
         after = pi.get("endCursor")
-    finish_scopes(programs, log)
+    finish_scopes(programs, log, existing=existing)
     return {"platform": "HackerOne", "programs": programs, "complete": True}
 
-def finish_scopes(programs, log, more=None):
-    """Fetch the remaining scope pages of programs whose scope does not fit in the directory page. A failed page sets targets=None
-    so the stored scope is kept, instead of shrinking it to page one and reporting every later asset as removed."""
+def finish_scopes(programs, log, more=None, existing=None):
+    """Fetch the remaining scope pages of programs whose scope does not fit in the directory page.
+    When `existing` is supplied, programs whose scope marker is unchanged and still within their staggered refresh window
+    keep their stored scope (`targets=None`) instead of re-paging hundreds of GraphQL pages every run.
+    A failed page also sets targets=None so the stored scope is kept, instead of shrinking it to page one."""
     more = more or _more_scopes
+    refreshed = 0; cached = 0
     for p in programs:
         cur = p.pop("_scope_cursor", None)
         if cur:
+            if existing is not None and p.get("id") and not need_detail(existing, p["id"], p.get("detail_marker")):
+                p["targets"] = None
+                cached += 1
+                continue
             try:
                 p["targets"] = p["targets"] + more(p["handle"], cur, log)
+                refreshed += 1
             except Exception as ex:
                 log(f"hackerone {p['handle']}: scope paging failed, keeping the stored scope: {ex}")
                 p["targets"] = None
+    if refreshed or cached:
+        log(f"hackerone large scopes: {refreshed} refreshed, {cached} cached")

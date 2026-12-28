@@ -38,20 +38,26 @@ def parse_listing(payload):
         })
     return out
 
+def _btd_targets(p):
+    out = []
+    for k, ins in (("in_scope", True), ("out_of_scope", False)):
+        for tg in (p.get("targets") or {}).get(k) or []:
+            ident = tg.get("endpoint") or ""
+            out.append({"identifier": ident, "hint_type": tg.get("type"), "display_name": ident, "description": (tg.get("description") or "")[:500],
+                        "in_scope": ins, "eligible_for_bounty": ins and (tg.get("impact") not in ("none", "No bounty", "No Bounty", None) if "impact" in tg else True),
+                        "severity_label": tg.get("impact"), "severity_score": None, "source_url": p.get("url"), "source_added_at": None,
+                        "metadata": {"source": "bounty-targets-data", "type_label": tg.get("type"), "impact": tg.get("impact")}})
+    return [o for o in out if o["identifier"]]
+
 def parse_scope(data, key):
     """Targets for (company_handle, handle) from the bounty-targets-data mirror, or None when absent."""
+    if isinstance(data, dict):
+        p = data.get(key)
+        return _btd_targets(p) if p is not None else None
     company, handle = key
     for p in data:
         if p.get("company_handle") == company and p.get("handle") == handle:
-            out = []
-            for k, ins in (("in_scope", True), ("out_of_scope", False)):
-                for tg in (p.get("targets") or {}).get(k) or []:
-                    ident = tg.get("endpoint") or ""
-                    out.append({"identifier": ident, "hint_type": tg.get("type"), "display_name": ident, "description": (tg.get("description") or "")[:500],
-                                "in_scope": ins, "eligible_for_bounty": ins and (tg.get("impact") not in ("none", "No bounty", "No Bounty", None) if "impact" in tg else True),
-                                "severity_label": tg.get("impact"), "severity_score": None, "source_url": p.get("url"), "source_added_at": None,
-                                "metadata": {"source": "bounty-targets-data", "type_label": tg.get("type"), "impact": tg.get("impact")}})
-            return [o for o in out if o["identifier"]]
+            return _btd_targets(p)
     return None
 
 # ---- fetcher ----------------------------------------------------------------------------------------
@@ -60,12 +66,15 @@ def collect(existing, log):
     items = http.get_json(LIST, headers={"Accept": "application/json"})
     log(f"intigriti public programs: {len(items)}")
     programs = parse_listing(items)
-    try:
-        data = btd.load("intigriti")
-    except Exception as ex:
-        log(f"intigriti: bounty-targets-data unavailable ({ex})"); data = []
+    need_ids = {p["id"] for p in programs if need_detail(existing, p["id"], p["detail_marker"])}
+    data = {}
+    if need_ids:
+        try:
+            data = {(p.get("company_handle"), p.get("handle")): p for p in btd.load("intigriti")}
+        except Exception as ex:
+            log(f"intigriti: bounty-targets-data unavailable ({ex})")
     for p in programs:
         key = p.pop("_key")
-        if need_detail(existing, p["id"], p["detail_marker"]):
+        if p["id"] in need_ids:
             p["targets"] = parse_scope(data, key)
     return {"platform": "Intigriti", "programs": programs, "complete": True}

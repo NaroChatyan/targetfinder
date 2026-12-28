@@ -57,19 +57,33 @@ def parse_scope(payload, slug):
                         "source_added_at": None, "metadata": {"scope_group": grp.get("name"), "category": tg.get("category"), "reward_range_data": grp.get("rewardRangeData")}})
     return [o for o in out if o["identifier"]]
 
+def _btd_targets(p):
+    out = []
+    for key, ins in (("in_scope", True), ("out_of_scope", False)):
+        for tg in (p.get("targets") or {}).get(key) or []:
+            out.append({"identifier": (tg.get("uri") or tg.get("target") or tg.get("ipAddress") or tg.get("name") or "").strip(), "hint_type": tg.get("type"),
+                        "display_name": tg.get("name"), "description": "", "in_scope": ins, "eligible_for_bounty": ins,
+                        "severity_label": None, "severity_score": None, "source_url": p.get("url"), "source_added_at": None,
+                        "metadata": {"source": "bounty-targets-data", "type_label": tg.get("type")}})
+    return [o for o in out if o["identifier"]]
+
 def parse_btd(data, slug):
     """Targets from the bounty-targets-data mirror, or None when the program is not in it."""
+    if isinstance(data, dict):
+        p = data.get(slug)
+        return _btd_targets(p) if p is not None else None
     for p in data:
         if p.get("url", "").rstrip("/").endswith("/engagements/" + slug):
-            out = []
-            for key, ins in (("in_scope", True), ("out_of_scope", False)):
-                for tg in (p.get("targets") or {}).get(key) or []:
-                    out.append({"identifier": (tg.get("uri") or tg.get("target") or tg.get("ipAddress") or tg.get("name") or "").strip(), "hint_type": tg.get("type"),
-                                "display_name": tg.get("name"), "description": "", "in_scope": ins, "eligible_for_bounty": ins,
-                                "severity_label": None, "severity_score": None, "source_url": p.get("url"), "source_added_at": None,
-                                "metadata": {"source": "bounty-targets-data", "type_label": tg.get("type")}})
-            return [o for o in out if o["identifier"]]
+            return _btd_targets(p)
     return None
+
+def _index_btd(data):
+    idx = {}
+    for p in data:
+        u = p.get("url", "").rstrip("/")
+        if "/engagements/" in u:
+            idx.setdefault(u.rsplit("/engagements/", 1)[1], p)
+    return idx
 
 # ---- fetchers ------------------------------------------------------------------------------------
 def _brief_scopes(slug, log):
@@ -97,13 +111,16 @@ def collect(existing, log):
         if not d.get("engagements") or len(programs) >= int(meta.get("totalCount") or 0):
             break
         page += 1
-    try:
-        data = btd.load("bugcrowd")
-    except Exception as ex:
-        log(f"bugcrowd: bounty-targets-data unavailable ({ex}); using brief pages"); data = []
+    need_ids = {p["id"] for p in programs if need_detail(existing, p["id"], p["detail_marker"])}
+    data = {}
+    if need_ids:
+        try:
+            data = _index_btd(btd.load("bugcrowd"))
+        except Exception as ex:
+            log(f"bugcrowd: bounty-targets-data unavailable ({ex}); using brief pages")
     for p in programs:
         slug = p.pop("_slug")
-        if need_detail(existing, p["id"], p["detail_marker"]):
+        if p["id"] in need_ids:
             targets = parse_btd(data, slug)
             p["targets"] = targets if targets is not None else _brief_scopes(slug, log)
     return {"platform": "Bugcrowd", "programs": programs, "complete": True}

@@ -20,11 +20,15 @@ def seed():
                         helpers.program("testplat:beta", [helpers.target("b.beta.test")], fee={"amount": 30, "unit": "USD", "kind": "deposit", "source": "test"})])
     helpers.apply(con, [helpers.program("testplat:acme", [helpers.target("a.acme.test"), helpers.target("*.acme.test"), helpers.target("https://github.com/acme/app"), helpers.target("api.acme.test")]),
                         helpers.program("testplat:beta", [helpers.target("b.beta.test")], bounty_max=9000)])
-    repowatch.ls_remote = lambda url, timeout=None: ("main", "1" * 40)
-    repowatch.classify_new_pushes = lambda con, log=print, limit=200: 0
-    repowatch.poll(con, lambda m: None)
-    repowatch.ls_remote = lambda url, timeout=None: ("main", "2" * 40)
-    repowatch.poll(con, lambda m: None)
+    orig_ls, orig_cls = repowatch.ls_remote, repowatch.classify_new_pushes
+    try:
+        repowatch.ls_remote = lambda url, timeout=None: ("main", "1" * 40)
+        repowatch.classify_new_pushes = lambda con, log=print, limit=200: 0
+        repowatch.poll(con, lambda m: None)
+        repowatch.ls_remote = lambda url, timeout=None: ("main", "2" * 40)
+        repowatch.poll(con, lambda m: None)
+    finally:
+        repowatch.ls_remote, repowatch.classify_new_pushes = orig_ls, orig_cls
     con.execute("INSERT INTO payout_observations(program_id, metric, amount, currency, unit, source_label, source_field, source_url, period, basis, observed_at) VALUES('testplat:acme','payout_total',1000,'USD','currency','t','t','https://x',NULL,'reported','2026-01-01T00:00:00Z')")
     con.execute("INSERT INTO payout_observations(program_id, metric, amount, currency, unit, source_label, source_field, source_url, period, basis, observed_at) VALUES('testplat:acme','payout_total',1500,'USD','currency','t','t','https://x',NULL,'reported',?)", (config.iso(),))
     con.commit(); con.close()
