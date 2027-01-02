@@ -1,0 +1,50 @@
+[
+{
+"error": null,
+"finished_at": "2027-01-02T15:30:30Z",
+"ok": 1,
+"platform": "Intigriti",
+"programs": 202,
+"started_at": "2027-01-02T15:30:29Z"
+},
+{
+"error": null,
+"finished_at": "2027-01-02T15:30:33Z",
+"ok": 1,
+"platform": "YesWeHack",
+"programs": 45,
+"started_at": "2027-01-02T15:30:29Z"
+},
+{
+"error": null,
+"finished_at": "2027-01-02T15:30:41Z",
+"ok": 1,
+"platform": "Bugcrowd",
+"programs": 296,
+"started_at": "2027-01-02T15:30:29Z"
+},
+{
+"error": null,
+"finished_at": "2027-01-02T15:30:48Z",
+"ok": 1,
+"platform": "Sherlock",
+"programs": 41,
+"started_at": "2027-01-02T15:30:29Z"
+},
+{
+"error": null,
+"finished_at": "2027-01-02T15:32:46Z",
+"ok": 1,
+"platform": "HackenProof",
+"programs": 334,
+"started_at": "2027-01-02T15:30:29Z"
+},
+{
+"error": null,
+"finished_at": "2027-01-02T15:32:51Z",
+"ok": 1,
+"platform": "HackerOne",
+"programs": 590,
+"started_at": "2027-01-02T15:30:29Z"
+}
+]
